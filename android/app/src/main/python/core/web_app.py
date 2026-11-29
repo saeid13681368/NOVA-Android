@@ -1,4 +1,6 @@
 import json
+import hmac
+import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 
@@ -147,6 +149,21 @@ function addMessage(text,kind){
  box.appendChild(div);box.scrollTop=box.scrollHeight;
 }
 
+function novaSessionToken(){
+ if(!window.NOVA_ANDROID || typeof window.NOVA_ANDROID.getSessionToken!=='function'){
+  throw new Error('NOVA Android session is unavailable');
+ }
+ const token=window.NOVA_ANDROID.getSessionToken();
+ if(!token) throw new Error('NOVA Android session is unavailable');
+ return token;
+}
+
+async function novaFetch(url,options={}){
+ const headers=new Headers(options.headers||{});
+ headers.set('X-NOVA-Session',novaSessionToken());
+ return fetch(url,{...options,headers});
+}
+
 function renderBotMessage(target,text){
  target.textContent='';
  const pattern=/```([^\n`]*)\n([\s\S]*?)```/g;
@@ -203,7 +220,7 @@ async function send(){
  wait.className='msg bot';wait.textContent='NOVA در حال فکر کردن است...';
  document.getElementById('chat').appendChild(wait);
  try{
-  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:q})});
+  const r=await novaFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:q})});
   const d=await r.json();
   if(d.success){
    wait.remove();
@@ -385,7 +402,7 @@ async function saveApiKey(){
  }
  status.textContent='در حال ذخیره امن کلید...';
  try{
-  const response=await fetch('/api/settings/api-key',{
+  const response=await novaFetch('/api/settings/api-key',{
    method:'POST',
    headers:{'Content-Type':'application/json'},
    body:JSON.stringify({api_key:key})
@@ -409,7 +426,7 @@ async function testOpenRouterConnection(){
  button.disabled=true;
  status.textContent='در حال ارسال درخواست واقعی آزمایشی به OpenRouter...';
  try{
-  const response=await fetch('/api/settings/test-connection',{
+  const response=await novaFetch('/api/settings/test-connection',{
    method:'POST',
    headers:{'Content-Type':'application/json'},
    body:JSON.stringify({})
@@ -431,7 +448,7 @@ async function testOpenRouterConnection(){
 async function loadMemory(){
  const box=document.getElementById('notes');
  try{
-  const r=await fetch('/api/memory');const d=await r.json();
+  const r=await novaFetch('/api/memory');const d=await r.json();
   box.innerHTML='';
   const notes=d.user_notes||[];
   if(!notes.length){box.textContent='هنوز یادداشتی ذخیره نشده است.';return}
@@ -447,17 +464,17 @@ async function saveNote(){
  const input=document.getElementById('note');const n=input.value.trim();
  if(!n)return;
  try{
-  await fetch('/api/remember',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:n})});
+  await novaFetch('/api/remember',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:n})});
   input.value='';loadMemory();
  }catch(e){alert('ارتباط با NOVA برقرار نیست')}
 }
 async function deleteNote(n){
- await fetch('/api/forget',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:n})});
+ await novaFetch('/api/forget',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:n})});
  loadMemory();
 }
 async function refreshStatus(){
  try{
-  const response=await fetch('/api/status',{cache:'no-store'});
+  const response=await novaFetch('/api/status',{cache:'no-store'});
   const d=await response.json();
   document.getElementById('status').textContent =
    d.server_online ? 'روشن' : 'خاموش';
@@ -499,6 +516,17 @@ if('serviceWorker' in navigator){
 """
 
 class Handler(BaseHTTPRequestHandler):
+    def is_authenticated(self):
+        provided = self.headers.get("X-NOVA-Session", "")
+        expected = _session_secret
+        return bool(expected and provided and hmac.compare_digest(provided, expected))
+
+    def require_authentication(self):
+        if self.path.startswith("/api/") and not self.is_authenticated():
+            self.send_error(401, "NOVA session authentication required")
+            return False
+        return True
+
     def send_data(self, data, content_type="application/json; charset=utf-8"):
         if isinstance(data, bytes):
             raw = data
@@ -510,6 +538,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         try:
             self.wfile.write(raw)
@@ -519,12 +548,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def read_data(self):
-        size = int(self.headers.get("Content-Length", 0))
-        if size > 100000:
-            raise ValueError("درخواست بیش از حد بزرگ است")
-        return json.loads(self.rfile.read(size) or b"{}")
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except (TypeError, ValueError):
+            raise ValueError("طول درخواست نامعتبر است")
+        if size < 0 or size > 100000:
+            raise ValueError("اندازه درخواست مجاز نیست")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise ValueError("بدنه درخواست ناقص است")
+        return json.loads(body or b"{}")
 
     def do_GET(self):
+        if not self.require_authentication():
+            return
         if self.path == "/":
             self.send_data(PAGE, "text/html; charset=utf-8")
         elif self.path == "/manifest.webmanifest":
@@ -559,6 +596,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            if not self.require_authentication():
+                return
             data = self.read_data()
             if not isinstance(data, dict):
                 raise ValueError("ساختار درخواست نامعتبر است")
@@ -582,6 +621,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_data({"success": False, "message": "پیام خالی است"})
                 if len(prompt) > 8000:
                     return self.send_data({"success": False, "message": "پیام بیش از حد طولانی است"})
+                from core.calculator import calculate
+                local_answer = calculate(prompt)
+                if local_answer is not None:
+                    return self.send_data({
+                        "success": True,
+                        "answer": local_answer,
+                        "model": "NOVA Local Calculator",
+                        "provider": "local"
+                    })
                 nova_request = team_engine.build_team_prompt(prompt)
                 result = run_multimodel(nova_request, gateway=gateway)
                 self.send_data(result)
@@ -650,24 +698,18 @@ self.addEventListener('fetch', event => {
 _http_server = None
 _server_thread = None
 _server_lock = threading.Lock()
+_session_secret = None
+_server_port = None
 
-def start_server():
-    global _http_server, _server_thread
+def start_server(session_secret=None):
+    global _http_server, _server_thread, _session_secret, _server_port
     with _server_lock:
         if _server_thread is not None and _server_thread.is_alive():
-            return
-        try:
-            server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
-        except OSError:
-            import urllib.request
-            try:
-                with urllib.request.urlopen("http://127.0.0.1:8765/api/status", timeout=2) as response:
-                    status = json.loads(response.read().decode("utf-8"))
-                    if status.get("name") == "NOVA" and status.get("server_online"):
-                        return
-            except Exception:
-                pass
-            raise
+            if session_secret and hmac.compare_digest(session_secret, _session_secret or ""):
+                return _server_port
+            raise RuntimeError("NOVA server is already running")
+        _session_secret = session_secret or secrets.token_urlsafe(32)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.daemon_threads = True
         thread = threading.Thread(
             target=server.serve_forever,
@@ -676,10 +718,12 @@ def start_server():
         )
         _http_server = server
         _server_thread = thread
+        _server_port = int(server.server_address[1])
         thread.start()
+        return _server_port
 
 def stop_server():
-    global _http_server, _server_thread
+    global _http_server, _server_thread, _session_secret, _server_port
     with _server_lock:
         server = _http_server
         thread = _server_thread
@@ -691,12 +735,14 @@ def stop_server():
         server.server_close()
         _http_server = None
         _server_thread = None
+        _session_secret = None
+        _server_port = None
 
 if __name__ == "__main__":
     import threading
-    start_server()
+    port = start_server()
     print("NOVA PWA starting...")
-    print("Open: http://127.0.0.1:8765")
+    print(f"NOVA server listening on 127.0.0.1:{port}")
     try:
         _server_thread.join()
     except KeyboardInterrupt:

@@ -4,18 +4,24 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from core.ai.gateway import AIGateway
+from core.ai.config import AI_CONFIG
+
 
 def show_ai_status():
-    gateway = AIGateway()
+    configured = bool(str(AI_CONFIG.get("api_key") or "").strip())
+    model = AI_CONFIG.get("model") or "openrouter/free"
 
-    print("\n===== NOVA AI STATUS =====")
+    print("\\n===== NOVA AI STATUS =====")
+    print("OPENROUTER: " + (
+        "Configured; live connection not tested"
+        if configured else "API key missing"
+    ))
+    print(f"Configured model: {model}")
+    print("LOCAL: Not connected")
+    print("CLOUD: Not connected")
+    print("\\nConfiguration does not prove live connectivity.")
+    print("Run the connection test in NOVA Settings to verify OpenRouter.")
 
-    for name in gateway.providers:
-        print(f"{name.upper()}: Registered")
-
-    print("\nRegistered does not mean connected.")
-    print("No real AI model is connected yet.")
 
 if __name__ == "__main__":
     show_ai_status()

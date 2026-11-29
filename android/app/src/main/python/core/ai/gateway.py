@@ -186,9 +186,13 @@ class OpenRouterAIProvider(AIProvider):
                 "provider": "openrouter",
                 "error_code": error_code,
                 "http_status": error.code,
-                "message": "API request failed with HTTP status "
-                           + str(error.code)
-                           + (": " + detail if detail else "")
+                "message": {
+                    "auth_error": "کلید یا مجوز OpenRouter معتبر نیست.",
+                    "model_or_endpoint_error": "مدل یا نشانی سرویس پیدا نشد.",
+                    "rate_limit": "محدودیت تعداد درخواست‌ها؛ بعداً تلاش کن.",
+                    "payment_required": "اعتبار یا پرداخت سرویس کافی نیست.",
+                    "http_error": "سرویس درخواست را نپذیرفت."
+                }[error_code]
             }
         except URLError:
             return {
@@ -246,6 +250,15 @@ class AIGateway:
                 "error_code": result.get("error_code", "connection_failed"),
                 "http_status": result.get("http_status"),
                 "message": result.get("message", "اتصال برقرار نشد.")
+            }
+
+        answer = str(result.get("answer", "")).strip()
+        if answer != "NOVA_CONNECTION_OK":
+            return {
+                "success": False,
+                "provider": "openrouter",
+                "error_code": "invalid_probe_response",
+                "message": "پاسخ آزمایشی معتبر نبود."
             }
 
         reported_model = result.get("model") or model
