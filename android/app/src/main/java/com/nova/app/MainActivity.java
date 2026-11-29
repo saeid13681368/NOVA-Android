@@ -176,6 +176,9 @@ public class MainActivity extends Activity {
             final String trustedUrl = "http://127.0.0.1:" + trustedPort;
             webView.postDelayed(() -> webView.loadUrl(trustedUrl), 500);
         } catch (Exception error) {
+            android.util.Log.e("NOVA_STARTUP",
+                "Startup failed: " + error.getClass().getName()
+                + ": " + String.valueOf(error.getMessage()), error);
             serverStarted = false;
             trustedPort = -1;
             sessionSecret = null;
