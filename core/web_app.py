@@ -212,6 +212,13 @@ function renderBotMessage(target,text){
  target.scrollIntoView({block:'nearest'});
 }
 
+async function copyText(text,button){
+ try{
+  if(navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+  else {const area=document.createElement('textarea');area.value=text;area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);area.select();if(!document.execCommand('copy'))throw new Error('copy failed');area.remove();}
+  const old=button.textContent;button.textContent='کپی شد';setTimeout(()=>button.textContent=old,1500);
+ }catch(e){button.textContent='کپی ناموفق';}
+}
 async function send(){
  const input=document.getElementById('question');
  const q=input.value.trim();if(!q)return;
@@ -230,7 +237,12 @@ async function send(){
    answerLabel.className='trace-label';
    answerLabel.textContent='NOVA | پاسخ نهایی';
    const answerBody=document.createElement('div');
-   answerCard.append(answerLabel,answerBody);
+   const answerCopy=document.createElement('button');
+   answerCopy.className='copybtn';
+   answerCopy.type='button';
+   answerCopy.textContent='کپی پاسخ';
+   answerCopy.addEventListener('click',()=>copyText(d.answer||'پاسخ اصلی از سرور دریافت نشد.',answerCopy));
+   answerCard.append(answerLabel,answerBody,answerCopy);
    document.getElementById('chat').appendChild(answerCard);
    renderBotMessage(answerBody,d.answer||'پاسخ اصلی از سرور دریافت نشد.');
     if(voiceEnabled) speakAnswer(d.answer||'پاسخ دریافت نشد.');
