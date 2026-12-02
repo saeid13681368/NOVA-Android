@@ -633,13 +633,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_data({"success": False, "message": "پیام خالی است"})
                 if len(prompt) > 8000:
                     return self.send_data({"success": False, "message": "پیام بیش از حد طولانی است"})
-                from core.calculator import calculate
-                local_answer = calculate(prompt)
+                from core.offline_engine import OfflineEngine
+                local_answer = OfflineEngine().answer(prompt)
                 if local_answer is not None:
                     return self.send_data({
                         "success": True,
                         "answer": local_answer,
-                        "model": "NOVA Local Calculator",
+                        "model": "NOVA Offline Engine",
                         "provider": "local"
                     })
                 nova_request = team_engine.build_team_prompt(prompt)
